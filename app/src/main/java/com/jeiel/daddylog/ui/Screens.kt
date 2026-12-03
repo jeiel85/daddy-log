@@ -9,6 +9,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.widget.Toast
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.jeiel.daddylog.data.RecordDates
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -66,12 +70,15 @@ fun MainAppContainer(viewModel: ScalpViewModel) {
     var currentTab by remember { mutableStateOf("home") }
     val selectedDate by viewModel.selectedDate.collectAsState()
 
+    // 자정을 넘겨 다시 열었을 때 '오늘' 화면이 어제 날짜에 머물지 않게 한다.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.onAppResumed() }
+
     // Date picker helper
     val calendar = Calendar.getInstance()
     val datePickerDialog = DatePickerDialog(
         context,
         { _, year, month, dayOfMonth ->
-            val formattedDate = String.format("%04d-%02d-%02d", year, month + 1, dayOfMonth)
+            val formattedDate = RecordDates.format(year, month + 1, dayOfMonth)
             viewModel.selectDate(formattedDate)
         },
         calendar.get(Calendar.YEAR),
@@ -386,7 +393,7 @@ fun HomeScreen(viewModel: ScalpViewModel, onNavigateToRecord: () -> Unit) {
     }
 
     // 2. This month photo taken status
-    val currentMonth = SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date())
+    val currentMonth = todayDateString.take(7) // yyyy-MM
     val thisMonthPhotos = photoRecords.filter { it.date.startsWith(currentMonth) }
     val hasPhotosThisMonth = thisMonthPhotos.isNotEmpty()
 
@@ -921,8 +928,12 @@ fun PhotoLoggingScreen(viewModel: ScalpViewModel) {
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let {
-            viewModel.savePhotoRecord(selectedAngle, it, photoMemo) {
-                photoMemo = ""
+            viewModel.savePhotoRecord(selectedAngle, it, photoMemo) { saved ->
+                if (saved) {
+                    photoMemo = ""
+                } else {
+                    Toast.makeText(context, "사진을 저장하지 못했습니다. 다시 시도해 주세요.", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
@@ -930,14 +941,18 @@ fun PhotoLoggingScreen(viewModel: ScalpViewModel) {
     if (showCamera) {
         CameraPreviewWithGuides(
             angleType = selectedAngle,
+            createCaptureFile = { viewModel.newCaptureFile() },
             onImageCaptured = { file ->
-                val localPath = viewModel.saveCapturedImageFile(file, selectedAngle)
-                if (localPath != null) {
-                    viewModel.addDirectPhotoRecord(selectedAngle, localPath, photoMemo)
-                    photoMemo = ""
+                viewModel.saveCapturedPhoto(selectedAngle, file, photoMemo) { saved ->
+                    if (saved) {
+                        photoMemo = ""
+                    } else {
+                        Toast.makeText(context, "촬영한 사진을 저장하지 못했습니다. 다시 촬영해 주세요.", Toast.LENGTH_LONG).show()
+                    }
                 }
                 showCamera = false
             },
+            onCaptureFailed = { file -> viewModel.discardCaptureFile(file) },
             onClose = { showCamera = false }
         )
     } else {
@@ -1123,7 +1138,9 @@ fun PhotoLoggingScreen(viewModel: ScalpViewModel) {
 @Composable
 fun CameraPreviewWithGuides(
     angleType: String,
+    createCaptureFile: () -> File,
     onImageCaptured: (File) -> Unit,
+    onCaptureFailed: (File) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1188,7 +1205,8 @@ fun CameraPreviewWithGuides(
                     imageCapture
                 )
             } catch (e: Exception) {
-                e.printStackTrace()
+                android.util.Log.e("CameraPreview", "Failed to bind camera", e)
+                Toast.makeText(context, "카메라를 시작하지 못했습니다.", Toast.LENGTH_LONG).show()
             }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -1284,7 +1302,13 @@ fun CameraPreviewWithGuides(
                         .clip(CircleShape)
                         .background(Color.White)
                         .clickable {
-                            val file = File.createTempFile("photo_capture_${angleType.hashCode()}", ".jpg", context.cacheDir)
+                            val file = try {
+                                createCaptureFile()
+                            } catch (e: Exception) {
+                                android.util.Log.e("CameraPreview", "Failed to create capture file", e)
+                                Toast.makeText(context, "사진을 저장할 공간을 준비하지 못했습니다.", Toast.LENGTH_LONG).show()
+                                return@clickable
+                            }
                             val outputFileOptions = ImageCapture.OutputFileOptions.Builder(file).build()
 
                             imageCapture.takePicture(
@@ -1296,7 +1320,9 @@ fun CameraPreviewWithGuides(
                                     }
 
                                     override fun onError(exception: ImageCaptureException) {
-                                        exception.printStackTrace()
+                                        android.util.Log.e("CameraPreview", "Image capture failed", exception)
+                                        onCaptureFailed(file)
+                                        Toast.makeText(context, "촬영에 실패했습니다. 다시 시도해 주세요.", Toast.LENGTH_LONG).show()
                                     }
                                 }
                             )
@@ -1930,6 +1956,7 @@ fun SettingsScreen(viewModel: ScalpViewModel) {
     // Security PIN Lock Config states
     val isLocked by viewModel.isAppLocked.collectAsState()
     var appLockOn by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     // Check sharedPrefs to set initial switch helper
     val sharedPrefs = remember { context.getSharedPreferences("scalp_care_prefs", Context.MODE_PRIVATE) }
@@ -2045,11 +2072,7 @@ fun SettingsScreen(viewModel: ScalpViewModel) {
                 Spacer(modifier = Modifier.height(10.dp))
                 
                 OutlinedButton(
-                    onClick = {
-                        viewModel.clearDatabaseData()
-                        appLockOn = false
-                        viewModel.removePin()
-                    },
+                    onClick = { showResetConfirm = true },
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                     modifier = Modifier.align(Alignment.End),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
@@ -2086,6 +2109,28 @@ fun SettingsScreen(viewModel: ScalpViewModel) {
         }
 
         Spacer(modifier = Modifier.height(32.dp))
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text("모든 기록을 초기화할까요?") },
+            text = { Text("두피 상태, 루틴 체크, 촬영한 사진이 모두 삭제되며 되돌릴 수 없습니다.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showResetConfirm = false
+                        viewModel.clearDatabaseData()
+                        appLockOn = false
+                        viewModel.removePin()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) { Text("초기화") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) { Text("취소") }
+            }
+        )
     }
 
     if (showPinDialog) {

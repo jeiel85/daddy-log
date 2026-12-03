@@ -49,15 +49,7 @@ abstract class AppDatabase : RoomDatabase() {
                 val scope = CoroutineScope(Dispatchers.IO)
                 scope.launch {
                     val dao = getDatabase(context).scalpDao()
-                    val defaultRoutines = listOf(
-                        HairCareRoutine(title = "약 복용", category = "MEDICATION"),
-                        HairCareRoutine(title = "샴푸", category = "SHAMPOO"),
-                        HairCareRoutine(title = "두피 토닉", category = "TONIC"),
-                        HairCareRoutine(title = "영양제 복용", category = "SUPPLEMENTS"),
-                        HairCareRoutine(title = "두피 마사지", category = "MASSAGE"),
-                        HairCareRoutine(title = "병원 방문", category = "HOSPITAL")
-                    )
-                    defaultRoutines.forEach { dao.insertRoutine(it) }
+                    HairCareRoutine.defaults().forEach { dao.insertRoutine(it) }
                 }
             }
         }

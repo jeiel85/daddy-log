@@ -21,6 +21,9 @@ interface ScalpDao {
     @Delete
     suspend fun deletePhotoRecord(record: HairPhotoRecord)
 
+    @Query("DELETE FROM hair_photo_records")
+    suspend fun clearAllPhotoRecords()
+
     // === ScalpConditionRecord ===
     @Query("SELECT * FROM scalp_condition_records ORDER BY date DESC")
     fun getAllScalpRecords(): Flow<List<ScalpConditionRecord>>

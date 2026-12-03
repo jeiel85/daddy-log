@@ -11,6 +11,8 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -20,6 +22,8 @@ class ScalpViewModel(application: Application) : AndroidViewModel(application) {
     private val database = AppDatabase.getDatabase(application)
     private val repository = ScalpRepository(database.scalpDao())
     private val photoStore = PhotoFileStore(File(application.filesDir, "hair_photos"))
+    // 사진 저장(파일+기록), 삭제, 전체 초기화(DB+파일)가 서로 끼어들지 않게 직렬화한다.
+    private val photoMutex = Mutex()
 
     // === App SharedPreferences Configuration ===
     private val sharedPrefs = application.getSharedPreferences("scalp_care_prefs", Context.MODE_PRIVATE)
@@ -193,14 +197,14 @@ class ScalpViewModel(application: Application) : AndroidViewModel(application) {
         date: String,
         memo: String,
         writeFile: () -> File
-    ): Boolean {
+    ): Boolean = photoMutex.withLock {
         val file = try {
             writeFile()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to store photo file", e)
-            return false
+            return@withLock false
         }
-        return try {
+        try {
             repository.insertPhotoRecord(
                 HairPhotoRecord(date = date, angleType = angleType, imagePath = file.absolutePath, memo = memo)
             )
@@ -215,9 +219,11 @@ class ScalpViewModel(application: Application) : AndroidViewModel(application) {
     // Delete photo record first, then its file (only files inside the app photo folder).
     fun deletePhotoRecord(record: HairPhotoRecord) {
         viewModelScope.launch(Dispatchers.IO) {
-            repository.deletePhotoRecord(record)
-            if (!photoStore.deleteOwned(record.imagePath)) {
-                Log.w(TAG, "Photo file not deleted (missing permission or outside photo folder): ${record.id}")
+            photoMutex.withLock {
+                repository.deletePhotoRecord(record)
+                if (!photoStore.deleteOwned(record.imagePath)) {
+                    Log.w(TAG, "Photo file not deleted (missing permission or outside photo folder): ${record.id}")
+                }
             }
         }
     }
@@ -282,9 +288,11 @@ class ScalpViewModel(application: Application) : AndroidViewModel(application) {
     // Wipe all app records: DB first (atomically), then the photo files.
     fun clearDatabaseData() {
         viewModelScope.launch(Dispatchers.IO) {
-            database.withTransaction { repository.clearAllData() }
-            if (!photoStore.deleteAll()) {
-                Log.w(TAG, "Some photo files could not be deleted during reset")
+            photoMutex.withLock {
+                database.withTransaction { repository.clearAllData() }
+                if (!photoStore.deleteAll()) {
+                    Log.w(TAG, "Some photo files could not be deleted during reset")
+                }
             }
         }
     }

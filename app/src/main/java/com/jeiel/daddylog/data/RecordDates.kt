@@ -4,12 +4,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 기록 날짜(yyyy-MM-dd) 계산. 저장 키로 쓰므로 기기 언어와 무관하게 ASCII 숫자로 만든다. */
+/**
+ * 기록 날짜(yyyy-MM-dd) 계산.
+ * 기존 설치본이 기기 기본 로캘로 만든 날짜 키와 일치해야 하므로(DAO가 날짜 문자열을 정확히 비교) 기본 로캘을 그대로 쓴다.
+ * 오늘 날짜와 날짜 선택기 결과가 같은 규칙으로 만들어지도록 이 객체 한 곳에서만 포맷한다.
+ */
 object RecordDates {
-    fun format(date: Date): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
+    fun format(date: Date): String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(date)
 
     fun format(year: Int, month1Based: Int, day: Int): String =
-        String.format(Locale.US, "%04d-%02d-%02d", year, month1Based, day)
+        String.format(Locale.getDefault(), "%04d-%02d-%02d", year, month1Based, day)
 
     fun today(): String = format(Date())
 

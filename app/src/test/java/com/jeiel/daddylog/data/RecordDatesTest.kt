@@ -23,13 +23,16 @@ class RecordDatesTest {
     }
 
     @Test
-    fun format_usesAsciiDigitsRegardlessOfDefaultLocale() {
+    fun format_pickerAndTodayProduceSameKeyInAnyLocale() {
         val original = Locale.getDefault()
         try {
-            Locale.setDefault(Locale.forLanguageTag("ar-EG"))
+            for (tag in listOf("ko-KR", "en-US", "ar-EG")) {
+                Locale.setDefault(Locale.forLanguageTag(tag))
+                val cal = Calendar.getInstance().apply { set(2026, Calendar.JANUARY, 5) }
+                assertEquals(tag, RecordDates.format(cal.time), RecordDates.format(2026, 1, 5))
+            }
+            Locale.setDefault(Locale.KOREA)
             assertEquals("2026-01-05", RecordDates.format(2026, 1, 5))
-            val cal = Calendar.getInstance().apply { set(2026, Calendar.JANUARY, 5) }
-            assertEquals("2026-01-05", RecordDates.format(cal.time))
         } finally {
             Locale.setDefault(original)
         }

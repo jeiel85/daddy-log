@@ -3,28 +3,34 @@ package com.jeiel.daddylog.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.jeiel.daddylog.data.*
+import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
+import java.io.IOException
 
 class ScalpViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = AppDatabase.getDatabase(application)
     private val repository = ScalpRepository(database.scalpDao())
+    private val photoStore = PhotoFileStore(File(application.filesDir, "hair_photos"))
+    // 사진 저장(파일+기록), 삭제, 전체 초기화(DB+파일)가 서로 끼어들지 않게 직렬화한다.
+    private val photoMutex = Mutex()
 
     // === App SharedPreferences Configuration ===
     private val sharedPrefs = application.getSharedPreferences("scalp_care_prefs", Context.MODE_PRIVATE)
 
     // Current operating date (format: yyyy-MM-dd)
     private val _selectedDate = MutableStateFlow(getTodayString())
+    private var lastKnownToday = _selectedDate.value
     val selectedDate: StateFlow<String> = _selectedDate.asStateFlow()
 
     // PIN lock state
@@ -68,6 +74,10 @@ class ScalpViewModel(application: Application) : AndroidViewModel(application) {
     init {
         // App Lock check on launch
         checkPinStatus()
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = photoStore.cleanupTempFiles()
+            if (removed > 0) Log.i(TAG, "Removed $removed unfinished photo temp file(s)")
+        }
     }
 
     // === Core Actions ===
@@ -76,8 +86,13 @@ class ScalpViewModel(application: Application) : AndroidViewModel(application) {
         _selectedDate.value = date
     }
 
-    fun getTodayString(): String {
-        return SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    fun getTodayString(): String = RecordDates.today()
+
+    /** 앱이 다시 보일 때 호출한다. 자정을 넘겼으면 '오늘'을 보던 화면을 새 날짜로 옮긴다. */
+    fun onAppResumed() {
+        val today = getTodayString()
+        _selectedDate.value = RecordDates.selectedAfterResume(_selectedDate.value, lastKnownToday, today)
+        lastKnownToday = today
     }
 
     // Save/Update Scalp Condition
@@ -140,89 +155,76 @@ class ScalpViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Save/Add Photo Record from Camera/Gallery URI
-    fun savePhotoRecord(angleType: String, imageUri: Uri, memo: String, onFinished: () -> Unit = {}) {
+    // Save/Add Photo Record from Gallery URI. onResult(true) only after the file and the record are both saved.
+    fun savePhotoRecord(angleType: String, imageUri: Uri, memo: String, onResult: (Boolean) -> Unit = {}) {
+        val date = _selectedDate.value
         viewModelScope.launch {
-            val savedLocalPath = copyUriToInternalStorage(imageUri, angleType)
-            if (savedLocalPath != null) {
-                val record = HairPhotoRecord(
-                    date = _selectedDate.value,
-                    angleType = angleType,
-                    imagePath = savedLocalPath,
-                    memo = memo
-                )
-                repository.insertPhotoRecord(record)
-                onFinished()
-            }
-        }
-    }
-
-    // Delete photo record
-    fun deletePhotoRecord(record: HairPhotoRecord) {
-        viewModelScope.launch {
-            // Delete the local file
-            try {
-                val file = File(record.imagePath)
-                if (file.exists()) {
-                    file.delete()
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-            repository.deletePhotoRecord(record)
-        }
-    }
-
-    // Helper functions to save images
-    private fun copyUriToInternalStorage(uri: Uri, angle: String): String? {
-        val context = getApplication<Application>()
-        return try {
-            val directory = File(context.filesDir, "hair_photos")
-            if (!directory.exists()) {
-                directory.mkdirs()
-            }
-            val timestamp = System.currentTimeMillis()
-            val file = File(directory, "photo_${timestamp}_${angle.hashCode()}.jpg")
-
-            context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                FileOutputStream(file).use { outputStream ->
-                    inputStream.copyTo(outputStream)
+            val ok = withContext(Dispatchers.IO) {
+                saveRecordForFile(angleType, date, memo) {
+                    val context = getApplication<Application>()
+                    val input = context.contentResolver.openInputStream(imageUri)
+                        ?: throw IOException("Cannot open selected image")
+                    input.use { photoStore.importStream(it) }
                 }
             }
-            file.absolutePath
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
+            onResult(ok)
         }
     }
 
-    fun saveCapturedImageFile(tempFile: File, angle: String): String? {
-        val context = getApplication<Application>()
-        return try {
-            val directory = File(context.filesDir, "hair_photos")
-            if (!directory.exists()) {
-                directory.mkdirs()
-            }
-            val timestamp = System.currentTimeMillis()
-            val destFile = File(directory, "photo_${timestamp}_${angle.hashCode()}.jpg")
-            tempFile.renameTo(destFile)
-            destFile.absolutePath
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        }
-    }
-
-    // Save capture direct record
-    fun addDirectPhotoRecord(angleType: String, filePath: String, memo: String) {
+    /** 카메라가 보관 폴더에 쓴 촬영 파일을 기록으로 확정한다. */
+    fun saveCapturedPhoto(angleType: String, capturedFile: File, memo: String, onResult: (Boolean) -> Unit = {}) {
+        val date = _selectedDate.value
         viewModelScope.launch {
-            val record = HairPhotoRecord(
-                date = _selectedDate.value,
-                angleType = angleType,
-                imagePath = filePath,
-                memo = memo
+            val ok = withContext(Dispatchers.IO) {
+                saveRecordForFile(angleType, date, memo) { photoStore.importFile(capturedFile) }
+            }
+            onResult(ok)
+        }
+    }
+
+    /** 카메라 촬영 결과를 쓸 임시 파일(사진 보관 폴더 안). */
+    fun newCaptureFile(): File = photoStore.newCaptureFile()
+
+    /** 촬영이 실패했을 때 남은 임시 파일을 지운다. */
+    fun discardCaptureFile(file: File) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (file.exists() && !file.delete()) Log.w(TAG, "Failed to delete capture temp file ${file.name}")
+        }
+    }
+
+    private suspend fun saveRecordForFile(
+        angleType: String,
+        date: String,
+        memo: String,
+        writeFile: () -> File
+    ): Boolean = photoMutex.withLock {
+        val file = try {
+            writeFile()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to store photo file", e)
+            return@withLock false
+        }
+        try {
+            repository.insertPhotoRecord(
+                HairPhotoRecord(date = date, angleType = angleType, imagePath = file.absolutePath, memo = memo)
             )
-            repository.insertPhotoRecord(record)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to insert photo record; removing orphan file", e)
+            photoStore.deleteOwned(file.absolutePath)
+            false
+        }
+    }
+
+    // Delete photo record first, then its file (only files inside the app photo folder).
+    fun deletePhotoRecord(record: HairPhotoRecord) {
+        viewModelScope.launch(Dispatchers.IO) {
+            photoMutex.withLock {
+                repository.deletePhotoRecord(record)
+                if (!photoStore.deleteOwned(record.imagePath)) {
+                    Log.w(TAG, "Photo file not deleted (missing permission or outside photo folder): ${record.id}")
+                }
+            }
         }
     }
 
@@ -283,20 +285,19 @@ class ScalpViewModel(application: Application) : AndroidViewModel(application) {
         sharedPrefs.edit().putString("default_angle_type", angle).apply()
     }
 
-    // Wipe all app records
+    // Wipe all app records: DB first (atomically), then the photo files.
     fun clearDatabaseData() {
-        viewModelScope.launch {
-            // Delete files inside directory
-            try {
-                val context = getApplication<Application>()
-                val directory = File(context.filesDir, "hair_photos")
-                if (directory.exists()) {
-                    directory.deleteRecursively()
+        viewModelScope.launch(Dispatchers.IO) {
+            photoMutex.withLock {
+                database.withTransaction { repository.clearAllData() }
+                if (!photoStore.deleteAll()) {
+                    Log.w(TAG, "Some photo files could not be deleted during reset")
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
             }
-            repository.clearAllData()
         }
+    }
+
+    private companion object {
+        const val TAG = "ScalpViewModel"
     }
 }

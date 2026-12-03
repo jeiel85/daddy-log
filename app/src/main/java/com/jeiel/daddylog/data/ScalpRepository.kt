@@ -72,11 +72,16 @@ class ScalpRepository(private val scalpDao: ScalpDao) {
     }
 
     // === Reset Data ===
+    /**
+     * 모든 기록(사진 기록 포함)을 지우고 기본 루틴을 다시 채운다.
+     * 호출하는 쪽에서 트랜잭션으로 감싸 중간 실패 시 일부만 지워지지 않게 한다.
+     * 사진 파일 자체는 [PhotoFileStore]가 지운다.
+     */
     suspend fun clearAllData() {
+        scalpDao.clearAllPhotoRecords()
         scalpDao.clearAllScalpRecords()
-        scalpDao.clearAllRoutines()
         scalpDao.clearAllChecks()
-        // Photos are saved inside directories, DB drops mapping. 
-        // We will make sure DB resets correctly.
+        scalpDao.clearAllRoutines()
+        HairCareRoutine.defaults().forEach { scalpDao.insertRoutine(it) }
     }
 }

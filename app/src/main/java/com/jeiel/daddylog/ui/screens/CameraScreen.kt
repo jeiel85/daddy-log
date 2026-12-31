@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,6 +85,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jeiel.daddylog.LogApp
 import com.jeiel.daddylog.camera.Camera
 import com.jeiel.daddylog.data.Angle
+import com.jeiel.daddylog.data.Gravity
 import com.jeiel.daddylog.data.Photo
 import com.jeiel.daddylog.data.PhotoImages
 import com.jeiel.daddylog.domain.AutoShutter
@@ -177,7 +179,7 @@ private fun LiveCamera(book: LogBook, actions: LogActions, go: Navigator, first:
     var armed by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var shot by rememberSaveable { mutableStateOf<String?>(null) }
-    var shotInfo by remember { mutableStateOf(Photo(date = "", angle = first, file = "")) }
+    var shotInfo by rememberSaveable(stateSaver = ShotSaver) { mutableStateOf(Photo(date = book.today, angle = first, file = "")) }
 
     LaunchedEffect(front) { camera.start(owner, preview, front) }
     val state by camera.state.collectAsStateWithLifecycle()
@@ -378,3 +380,12 @@ fun ReviewView(info: Photo, image: ImageBitmap?, last: ImageBitmap?, lastDate: S
             SecondaryButton("다시 찍기", { if (!busy) onRetake() }, Modifier.fillMaxWidth())
         }
     }
+
+/** 찍고 나서 살펴보는 동안 화면이 다시 만들어져도 찍은 날·자리·기울기를 잃지 않게 한다. */
+val ShotSaver = listSaver<Photo, Any?>(
+    save = { listOf(it.date, it.angle.name, it.gravity?.x, it.gravity?.y, it.gravity?.z, it.light, it.front) },
+    restore = { v ->
+        val x = v[2] as Float?
+        Photo(date = v[0] as String, angle = Angle.valueOf(v[1] as String), file = "", gravity = x?.let { Gravity(it, v[3] as Float, v[4] as Float) }, light = v[5] as Float?, front = v[6] as Boolean)
+    },
+)

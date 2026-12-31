@@ -1,5 +1,8 @@
 package com.jeiel.daddylog.notification
 
+import com.jeiel.daddylog.domain.LogBook
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import android.app.AlarmManager
 import android.app.Application
 import android.content.Context
@@ -71,5 +74,13 @@ class RemindersTest {
         assertNull(Reminders.text(evening, LogData(), settings, today))
         val low = data.copy(cares = listOf(pill.copy(stock = 6, stockDate = today)))
         assertEquals("6알 남음, 1월 2일까지", Reminders.text(evening, low, settings, today)!!.body)
+    }
+
+    @Test
+    fun photoOnlyUsersAreAskedForNotificationsToo() {
+        val photos = LogBook(LogData(photos = listOf(Photo(date = "2026-12-01", angle = Angle.FRONT, file = "a.jpg"))), "2026-12-31")
+        assertTrue(Reminders.needed(photos, Settings()))
+        assertFalse(Reminders.needed(photos, Settings(photoRemind = false)))
+        assertFalse(Reminders.needed(LogBook(LogData(), "2026-12-31"), Settings()))
     }
 }

@@ -26,8 +26,8 @@ object PhotoImages {
         }.toByteArray()
     }
 
-    /** 긴 변이 [maxEdge]를 넘지 않게 읽는다. 파일이 없거나 깨졌으면 null. */
-    fun load(file: File, maxEdge: Int): Bitmap? = decode(maxEdge, Matrix()) { BitmapFactory.decodeFile(file.path, it) }
+    /** 긴 변이 [maxEdge]를 넘지 않게 읽는다. 1.0은 사진을 받은 그대로 두어 방향이 파일에만 적혀 있을 수 있다. 파일이 없거나 깨졌으면 null. */
+    fun load(file: File, maxEdge: Int): Bitmap? = decode(maxEdge, runCatching { rotation(ExifInterface(file.path)) }.getOrDefault(Matrix())) { BitmapFactory.decodeFile(file.path, it) }
 
     /** 갤러리 사진에 적힌 찍은 날. 없으면 null. */
     fun takenOn(bytes: ByteArray): String? = runCatching {

@@ -69,6 +69,10 @@ object Reminders {
         }
     }
 
+    /** 알릴 것이 있는지. 약 시각이 없어도 사진 찍을 날은 알린다. */
+    fun needed(book: LogBook, settings: Settings): Boolean =
+        book.active.any { it.times.isNotEmpty() } || (settings.photoRemind && book.lastPhotoDate != null)
+
     /** 예약된 알람을 기록에 맞춘다. */
     @Synchronized
     fun sync(context: Context, data: LogData, settings: Settings, now: Long = System.currentTimeMillis()) {

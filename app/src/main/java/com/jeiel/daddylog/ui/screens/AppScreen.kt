@@ -51,7 +51,7 @@ import com.jeiel.daddylog.AppLock
 import com.jeiel.daddylog.data.Angle
 import com.jeiel.daddylog.data.CareKind
 import com.jeiel.daddylog.domain.Days
-import com.jeiel.daddylog.domain.LogBook
+import com.jeiel.daddylog.notification.Reminders
 import com.jeiel.daddylog.ui.components.AppIcons
 import com.jeiel.daddylog.ui.components.Confirm
 import com.jeiel.daddylog.ui.components.LocalPhotos
@@ -101,7 +101,7 @@ fun AppScreen(vm: LogViewModel) = CompositionLocalProvider(LocalPhotos provides 
     val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_IMPORT)) { if (it.isNotEmpty()) vm.pickPhotos(it.take(MAX_IMPORT)) }
     fun launch(action: () -> Unit) { runCatching(action).onFailure { vm.notify("파일을 고르는 앱이 없어요") } }
     val pick = { launch { pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
-    AskNotifications(book)
+    AskNotifications(Reminders.needed(book, settings))
     LaunchedEffect(picked != null) { if (picked != null) go.import() }
 
     val entry by nav.currentBackStackEntryAsState()
@@ -186,11 +186,10 @@ fun ShootButton(onClick: () -> Unit) = ExtendedFloatingActionButton(
 
 /** 알릴 것이 처음 생겼을 때 한 번만 묻는다. 켜자마자 묻지 않는다. */
 @Composable
-private fun AskNotifications(book: LogBook) {
+private fun AskNotifications(needed: Boolean) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     var asked by rememberSaveable { mutableStateOf(false) }
-    val needed = book.active.any { it.times.isNotEmpty() }
     LaunchedEffect(needed) {
         // 이미 허용했거나 두 번 거절한 기기에서는 시스템이 창을 띄우지 않고 바로 답한다.
         if (needed && !asked) { asked = true; ask.launch(Manifest.permission.POST_NOTIFICATIONS) }

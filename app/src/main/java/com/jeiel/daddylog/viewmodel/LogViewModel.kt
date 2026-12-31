@@ -231,6 +231,8 @@ class LogViewModel(application: Application) : AndroidViewModel(application), Lo
     }
 
     override fun cancelRestore() {
+        // 확인을 눌러 닫힌 창도 이것을 부른다. 되살리는 중이면 풀어 둔 파일을 지우지 않는다.
+        if (restoreRequest.value == null) return
         restoreRequest.value = null
         app.scope.launch { app.photoLock.withLock { app.files.discard() } }
     }

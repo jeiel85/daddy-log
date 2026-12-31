@@ -81,6 +81,12 @@ class PhotoFileStore(private val directory: File) {
     fun isOwned(file: File): Boolean =
         file.canonicalFile.parentFile == directory.canonicalFile
 
+    fun file(name: String): File = File(directory, name)
+
+    /** 기록에 없는 사진 파일을 지운다. 되살리거나 지우다 앱이 죽으면 남을 수 있다. 지운 개수를 돌려준다. */
+    fun deleteUnused(used: Set<String>): Int =
+        directory.listFiles { f -> f.isFile && f.name.endsWith(".jpg") && f.name !in used }?.count { it.delete() } ?: 0
+
     /** 폴더 안의 사진을 모두 지운다. 모두 지웠으면 true. */
     fun deleteAll(): Boolean = !directory.exists() || directory.deleteRecursively()
 

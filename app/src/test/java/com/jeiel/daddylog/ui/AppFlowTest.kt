@@ -33,6 +33,8 @@ import com.jeiel.daddylog.domain.Days
 import com.jeiel.daddylog.notification.DoneReceiver
 import com.jeiel.daddylog.notification.Reminders
 import com.jeiel.daddylog.viewmodel.LogViewModel
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -234,5 +236,23 @@ class AppFlowTest {
         repeat(2) { app.sendBroadcast(Intent(app, DoneReceiver::class.java).putExtra("id", Reminders.code(id, 2)).putExtra("date", yesterday)) }
         open()
         waitUntil { it.checks == listOf(Check(id, yesterday, 2)) }
+    }
+
+    /** 되살리기를 누르면 창이 닫히면서 취소도 불린다. 그 취소가 되살리기보다 먼저 돌아도 풀어 둔 파일이 남아 있어야 한다. */
+    @Test
+    fun closingTheDialogAfterConfirmingKeepsTheUnpackedFiles() {
+        addPhoto("2026-10-01", "crown-1.jpg")
+        val backup = Uri.fromFile(File(app.cacheDir, "backup.zip"))
+        open()
+        vm().createBackup(backup)
+        waitFor("백업했어요")
+        vm().openBackup(backup)
+        waitFor("이 백업으로 되살릴까요?")
+        val unpacked = File(app.cacheDir, "restore")
+        val before = app.scope.coroutineContext.job.children.toSet()
+        val vm = vm()
+        scenario!!.onActivity { vm.restoreRequest.value = null; vm.cancelRestore() }
+        runBlocking { (app.scope.coroutineContext.job.children.toSet() - before).toList().joinAll() }
+        assertTrue(unpacked.walk().any { it.isFile })
     }
 }

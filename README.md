@@ -44,7 +44,7 @@ MVVM 한 모듈입니다. 화면은 상태를 받아 그리고, 바꾸는 일은
 
 JDK 21이 필요합니다. 시험은 모든 화면을 `app/build/screens/`에 그림으로 남기며, CI에서는 `screens` 산출물로 받습니다.
 
-- Application ID: `com.jeiel.daddylog`
+- Application ID: `com.jeiel85.daddylog`
 - 버전: 2.0.0 (`versionCode` 2), minSdk 24, targetSdk 36
 - 릴리스 서명 파일은 `.keystore/`에만 두고 Git에 넣지 않습니다. 서명 값은 `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_PASSWORD` 환경 변수로 넘깁니다.
 - `./gradlew :app:exportReleaseToDesktop`은 Play용 AAB와 릴리스 노트를 바탕화면 Build 폴더로 내보냅니다.
@@ -54,3 +54,7 @@ JDK 21이 필요합니다. 시험은 모든 화면을 `app/build/screens/`에 �
 - Pretendard: SIL Open Font License 1.1. 필요한 글자만 추려 이름을 바꿔 넣었고, 전문은 `app/src/main/assets/licenses/`에 있습니다.
 - 아이콘 원본: `art/icon-1024.png`
 - 시험에 쓰는 사진(`app/src/test/resources/`)은 만들어 낸 가상 인물입니다.
+
+## 라이선스
+
+모든 권리를 보유합니다. 저장소는 공개돼 있지만 오픈소스가 아닙니다. 자세한 조건은 [LICENSE](LICENSE)에 있습니다.
